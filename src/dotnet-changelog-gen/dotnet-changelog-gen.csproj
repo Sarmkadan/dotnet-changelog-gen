@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>DotnetChangelogGen</RootNamespace>
+    <AssemblyName>dotnet-changelog-gen</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Label="NuGet">
+    <PackageId>dotnet-changelog-gen</PackageId>
+    <Version>0.1.0</Version>
+    <Description>Auto-generate changelogs from conventional commits and GitHub PRs.</Description>
+    <PackageTags>changelog;conventional-commits;ci;release;automation</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

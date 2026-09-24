@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/dotnet-changelog-gen/dotnet-changelog-gen.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/dotnet-changelog-gen.Tests/dotnet-changelog-gen.Tests.csproj" />
+  </Folder>
+</Solution>
