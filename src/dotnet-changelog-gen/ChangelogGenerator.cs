@@ -97,9 +97,11 @@ public sealed class ChangelogGenerator : IChangelogGenerator
     }
 
     /// <inheritdoc />
-    public Task<string> GenerateAsync(ChangelogOptions options, CancellationToken cancellationToken = default)
+    public async Task<string> GenerateAsync(ChangelogOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
-        throw new NotImplementedException();
+
+        ChangelogRelease release = await BuildAsync(options, cancellationToken).ConfigureAwait(false);
+        return _renderer.Render(release, options);
     }
 }

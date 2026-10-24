@@ -34,6 +34,17 @@ public sealed class ChangelogGeneratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_ReturnsRendererOutput()
+    {
+        var generator = CreateGenerator(
+            new RawCommit("iiiiiii1111", "feat: add thing", "I", DateTimeOffset.UnixEpoch));
+
+        string output = await generator.GenerateAsync(new ChangelogOptions());
+
+        Assert.Equal(StubRenderer.Marker, output);
+    }
+
+    [Fact]
     public async Task BuildAsync_SkipsNonConventionalCommits_ByDefault()
     {
         var generator = CreateGenerator(
@@ -155,9 +166,11 @@ public sealed class ChangelogGeneratorTests
 
     private sealed class StubRenderer : IChangelogRenderer
     {
+        public const string Marker = "<rendered>";
+
         public string Render(ChangelogRelease release, ChangelogOptions options)
         {
-            return string.Empty;
+            return Marker;
         }
     }
 }
