@@ -23,20 +23,64 @@ public sealed class GitCommitSource : ICommitSource
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Arguments are validated synchronously, so invalid input throws from this call rather than from the returned task.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="repositoryPath"/> or <paramref name="toRef"/> is null or whitespace, <paramref name="fromRef"/> is
+    /// non-null and whitespace, or a ref starts with <c>'-'</c> (it would be parsed as a git option) or contains <c>".."</c>
+    /// (the range operator is built by this class).
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// <paramref name="repositoryPath"/> does not exist.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The git process could not be started or exited with a non-zero code. The message contains the exit code and stderr.
     /// </exception>
-    public async Task<IReadOnlyList<RawCommit>> GetCommitsAsync(
+    public Task<IReadOnlyList<RawCommit>> GetCommitsAsync(
         string repositoryPath,
         string? fromRef,
         string toRef,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(repositoryPath);
-        ArgumentNullException.ThrowIfNull(toRef);
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath, nameof(repositoryPath));
+        ArgumentException.ThrowIfNullOrWhiteSpace(toRef, nameof(toRef));
+        ValidateRef(toRef, nameof(toRef));
+
+        if (fromRef is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(fromRef, nameof(fromRef));
+            ValidateRef(fromRef, nameof(fromRef));
+        }
+
+        if (!Directory.Exists(repositoryPath))
+        {
+            throw new DirectoryNotFoundException($"Repository directory '{repositoryPath}' does not exist.");
+        }
 
         var range = fromRef is null ? toRef : $"{fromRef}..{toRef}";
 
+        return ReadCommitsAsync(repositoryPath, range, cancellationToken);
+    }
+
+    private static void ValidateRef(string gitRef, string paramName)
+    {
+        if (gitRef.StartsWith('-'))
+        {
+            throw new ArgumentException("Ref must not start with '-'", paramName);
+        }
+
+        if (gitRef.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Ref must not contain '..'", paramName);
+        }
+    }
+
+    private async Task<IReadOnlyList<RawCommit>> ReadCommitsAsync(
+        string repositoryPath,
+        string range,
+        CancellationToken cancellationToken)
+    {
         var startInfo = new ProcessStartInfo
         {
             FileName = _gitExecutable,
