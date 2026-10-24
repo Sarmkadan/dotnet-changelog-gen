@@ -11,6 +11,7 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
 {
     private const string LineSeparator = "\n";
     private const string DateFormat = "yyyy-MM-dd";
+    private const int ShortShaLength = 7;
 
     /// <summary>
     /// Renders a release as a version heading followed by one <c>###</c> block per non-empty section.
@@ -64,6 +65,7 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
         ArgumentNullException.ThrowIfNull(options);
 
         var commit = entry.Commit;
+        var pullRequest = entry.PullRequest;
         var builder = new StringBuilder();
 
         if (options.IncludeScope && commit.Scope is not null)
@@ -73,7 +75,31 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
 
         builder.Append(commit.Description);
 
-        // Links (commit SHA, #PR) and authors (@login) are appended here in a follow-up change.
+        var suffixes = new List<string>();
+
+        if (options.IncludePullRequestLinks && pullRequest is not null)
+        {
+            suffixes.Add(pullRequest.Url is { } prUrl
+                ? $"([#{pullRequest.Number}]({prUrl.OriginalString}))"
+                : $"(#{pullRequest.Number})");
+        }
+
+        if (options.IncludeAuthors && pullRequest is not null)
+        {
+            suffixes.Add($"@{pullRequest.Author}");
+        }
+
+        if (options.IncludeCommitLinks && options.RepositoryUrl is { } repositoryUrl)
+        {
+            var baseUrl = repositoryUrl.OriginalString.TrimEnd('/');
+            var shortSha = commit.Sha[..Math.Min(ShortShaLength, commit.Sha.Length)];
+            suffixes.Add($"([{shortSha}]({baseUrl}/commit/{commit.Sha}))");
+        }
+
+        if (suffixes.Count > 0)
+        {
+            builder.Append(' ').Append(string.Join(' ', suffixes));
+        }
 
         return builder.ToString();
     }
