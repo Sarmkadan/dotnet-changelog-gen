@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DotnetChangelogGen.Models;
 
 namespace DotnetChangelogGen;
@@ -16,8 +17,13 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
 {
     private const int MaxConcurrentRequests = 4;
     private const int ErrorBodySnippetLength = 512;
+    private const int MinShaLength = 7;
+    private const int MaxShaLength = 40;
 
     private static readonly Uri DefaultBaseAddress = new("https://api.github.com/");
+
+    // \A and \z rather than ^ and $: '$' also matches before a trailing newline.
+    private static readonly Regex NameSegmentPattern = new(@"\A[A-Za-z0-9_.-]+\z", RegexOptions.CultureInvariant);
 
     private readonly HttpClient _httpClient;
     private readonly string _owner;
@@ -27,14 +33,28 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
     /// Initializes a new instance of the <see cref="GitHubPullRequestProvider"/> class.
     /// </summary>
     /// <param name="httpClient">HTTP client used for requests. Its lifetime is managed by the caller.</param>
-    /// <param name="owner">Repository owner (user or organization).</param>
-    /// <param name="repository">Repository name.</param>
-    /// <param name="token">Optional token sent as a bearer credential.</param>
+    /// <param name="owner">Repository owner (user or organization). Letters, digits, <c>_</c>, <c>.</c> and <c>-</c> only.</param>
+    /// <param name="repository">Repository name. Letters, digits, <c>_</c>, <c>.</c> and <c>-</c> only.</param>
+    /// <param name="token">Optional token sent as a bearer credential. When non-null it must not be whitespace.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="httpClient"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="owner"/> or <paramref name="repository"/> is null or whitespace, contains characters outside
+    /// <c>[A-Za-z0-9_.-]</c>, or is <c>.</c> or <c>..</c> (these would alter the request path); or
+    /// <paramref name="token"/> is non-null and whitespace.
+    /// </exception>
+    /// <remarks>
+    /// All arguments are validated before <paramref name="httpClient"/> is modified, so a rejected call leaves it untouched.
+    /// </remarks>
     public GitHubPullRequestProvider(HttpClient httpClient, string owner, string repository, string? token = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
-        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
-        ArgumentException.ThrowIfNullOrWhiteSpace(repository);
+        ValidateNameSegment(owner, nameof(owner));
+        ValidateNameSegment(repository, nameof(repository));
+
+        if (token is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(token, nameof(token));
+        }
 
         _httpClient = httpClient;
         _owner = owner;
@@ -46,21 +66,60 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
         SetHeader(_httpClient.DefaultRequestHeaders, "User-Agent", "dotnet-changelog-gen");
         SetHeader(_httpClient.DefaultRequestHeaders, "X-GitHub-Api-Version", "2022-11-28");
 
-        if (!string.IsNullOrWhiteSpace(token))
+        if (token is not null)
         {
             _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyDictionary<string, PullRequestInfo>> GetPullRequestsAsync(
+    /// <remarks>
+    /// Arguments are validated synchronously, so invalid input throws from this call rather than from the returned task.
+    /// SHAs that differ only by letter case are treated as one commit; the result is keyed by the spelling that appeared first.
+    /// An empty collection returns an empty dictionary without sending any request.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="commitShas"/> is null, or contains a null element.</exception>
+    /// <exception cref="ArgumentException">
+    /// An element of <paramref name="commitShas"/> is not 7 to 40 hexadecimal characters. The message includes the offending value.
+    /// </exception>
+    /// <exception cref="HttpRequestException">GitHub returned an unsuccessful status other than 404.</exception>
+    public Task<IReadOnlyDictionary<string, PullRequestInfo>> GetPullRequestsAsync(
         IReadOnlyCollection<string> commitShas,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(commitShas);
 
-        var shas = commitShas.Distinct(StringComparer.Ordinal).ToList();
+        var shas = new List<string>(commitShas.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        foreach (var sha in commitShas)
+        {
+            if (sha is null || !IsValidSha(sha))
+            {
+                throw new ArgumentException(
+                    $"Commit SHA '{sha}' must be {MinShaLength} to {MaxShaLength} hexadecimal characters.",
+                    nameof(commitShas));
+            }
+
+            if (seen.Add(sha))
+            {
+                shas.Add(sha);
+            }
+        }
+
+        if (shas.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyDictionary<string, PullRequestInfo>>(
+                new Dictionary<string, PullRequestInfo>(StringComparer.Ordinal));
+        }
+
+        return GetPullRequestsCoreAsync(shas, cancellationToken);
+    }
+
+    private async Task<IReadOnlyDictionary<string, PullRequestInfo>> GetPullRequestsCoreAsync(
+        IReadOnlyList<string> shas,
+        CancellationToken cancellationToken)
+    {
         // SemaphoreSlim holds no unmanaged handle unless AvailableWaitHandle is used, so it is not disposed
         // here; disposing it while lookups are still in flight could fault them.
         var throttle = new SemaphoreSlim(MaxConcurrentRequests);
@@ -155,6 +214,23 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
         }
 
         return new PullRequestInfo(number, title, author, new Uri(htmlUrl), labels);
+    }
+
+    private static void ValidateNameSegment(string value, string paramName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value, paramName);
+
+        if (!NameSegmentPattern.IsMatch(value) || value.All(c => c == '.'))
+        {
+            throw new ArgumentException(
+                $"{paramName} must contain only ASCII letters, digits, '_', '.' and '-', and must not be '.' or '..'.",
+                paramName);
+        }
+    }
+
+    private static bool IsValidSha(string sha)
+    {
+        return sha.Length is >= MinShaLength and <= MaxShaLength && sha.All(char.IsAsciiHexDigit);
     }
 
     private static void SetHeader(HttpRequestHeaders headers, string name, string value)
