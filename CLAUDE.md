@@ -42,7 +42,7 @@ immutable records in `Models/`.
 
 - File-scoped namespaces, braces always, 4 spaces (see `.editorconfig`).
 - Every public member has XML docs; `GenerateDocumentationFile` is on and missing docs are errors.
-- No external runtime dependencies in the library project. Test project may use FluentAssertions/NSubstitute if added.
+- No external runtime dependencies in the library project, with one exception: the `Microsoft.Extensions.*` abstractions `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Options` (8.0.x), used by `DependencyInjection/`. Nothing else may be added. Test project may use FluentAssertions/NSubstitute if added.
 - Async APIs take a `CancellationToken` as the last parameter.
 - Do not shell out to `gh`. GitHub access goes through `IPullRequestProvider` implementations only.
 - Commit messages follow Conventional Commits (the tool dogfoods itself).

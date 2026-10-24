@@ -14,7 +14,7 @@ on release, with no interactive steps.
 - Infers the next semantic version bump from the change set
 - Renders Markdown compatible with [Keep a Changelog](https://keepachangelog.com/)
 - Pluggable: bring your own commit source, PR provider or renderer
-- Zero runtime dependencies beyond the .NET BCL
+- Zero runtime dependencies beyond the .NET BCL, except the `Microsoft.Extensions.*` abstractions (`DependencyInjection.Abstractions` and `Options`) that power the optional `AddChangelogGenerator` registration
 
 ## Quick start
 
