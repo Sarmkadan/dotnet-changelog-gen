@@ -8,16 +8,65 @@ public sealed class ConventionalCommitParserTests
     private static readonly DateTimeOffset Date = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void TryParse_HeaderOnly_HasNoBodyOrFooters()
+    public void TryParse_SimpleFeature_ParsesHeader()
     {
-        var parsed = Parse("feat(api)!: add thing");
+        var parsed = Parse("feat: add export");
 
         Assert.Equal("feat", parsed.Type);
-        Assert.Equal("api", parsed.Scope);
-        Assert.Equal("add thing", parsed.Description);
+        Assert.Null(parsed.Scope);
+        Assert.False(parsed.IsBreaking);
+        Assert.Equal("add export", parsed.Description);
         Assert.Null(parsed.Body);
         Assert.Empty(parsed.Footers);
+    }
+
+    [Fact]
+    public void TryParse_ScopeInParentheses_SetsScope()
+    {
+        var parsed = Parse("fix(auth): refresh token race");
+
+        Assert.Equal("fix", parsed.Type);
+        Assert.Equal("auth", parsed.Scope);
+        Assert.Equal("refresh token race", parsed.Description);
+    }
+
+    [Fact]
+    public void TryParse_BangMarker_SetsIsBreaking()
+    {
+        var parsed = Parse("feat(api)!: drop v1 endpoints");
+
+        Assert.Equal("api", parsed.Scope);
         Assert.True(parsed.IsBreaking);
+        Assert.Equal("drop v1 endpoints", parsed.Description);
+    }
+
+    [Fact]
+    public void TryParse_UppercaseType_IsNormalizedToLowercase()
+    {
+        var parsed = Parse("FEAT: x");
+
+        Assert.Equal("feat", parsed.Type);
+    }
+
+    [Fact]
+    public void TryParse_BodyAndBreakingChangeFooter_SplitsCorrectly()
+    {
+        var parsed = Parse("feat: rename config\n\nThe config section is now called settings.\n\nBREAKING CHANGE: config renamed");
+
+        Assert.Equal("The config section is now called settings.", parsed.Body);
+        Assert.True(parsed.IsBreaking);
+        Assert.Equal("config renamed", parsed.Footers["BREAKING CHANGE"]);
+    }
+
+    [Fact]
+    public void TryParse_TwoFooters_ParsedAsSeparateEntries()
+    {
+        var parsed = Parse("fix: x\n\nRefs: #12\nReviewed-by: Alice");
+
+        Assert.Equal(2, parsed.Footers.Count);
+        Assert.Equal("#12", parsed.Footers["Refs"]);
+        Assert.Equal("Alice", parsed.Footers["Reviewed-by"]);
+        Assert.Null(parsed.Body);
     }
 
     [Fact]
@@ -65,11 +114,17 @@ public sealed class ConventionalCommitParserTests
     [Fact]
     public void TryParse_CrLfLineEndings_ParsesLikeLf()
     {
-        var parsed = Parse("feat: x\r\n\r\nBody text\r\n\r\nRefs: #5\r\nReviewed-by: Jane");
+        const string lf = "feat: x\n\nBody text\n\nRefs: #5\nReviewed-by: Jane";
+        const string crlf = "feat: x\r\n\r\nBody text\r\n\r\nRefs: #5\r\nReviewed-by: Jane";
 
-        Assert.Equal("Body text", parsed.Body);
-        Assert.Equal("#5", parsed.Footers["Refs"]);
-        Assert.Equal("Jane", parsed.Footers["Reviewed-by"]);
+        var fromLf = Parse(lf);
+        var fromCrLf = Parse(crlf);
+
+        Assert.Equal(fromLf.Body, fromCrLf.Body);
+        Assert.Equal(fromLf.Footers, fromCrLf.Footers);
+        Assert.Equal("Body text", fromCrLf.Body);
+        Assert.Equal("#5", fromCrLf.Footers["Refs"]);
+        Assert.Equal("Jane", fromCrLf.Footers["Reviewed-by"]);
     }
 
     [Fact]
@@ -82,18 +137,36 @@ public sealed class ConventionalCommitParserTests
     }
 
     [Fact]
-    public void TryParse_MergeCommit_ReturnsFalse()
+    public void TryParse_CopiesShaAuthorAndDate()
     {
-        var ok = new ConventionalCommitParser().TryParse(
-            new RawCommit("sha", "Merge branch 'x'", "a", Date), out var result);
+        var parsed = Parse("feat: add export");
+
+        Assert.Equal("abc123", parsed.Sha);
+        Assert.Equal("Jane Doe", parsed.Author);
+        Assert.Equal(Date, parsed.Date);
+    }
+
+    [Theory]
+    [InlineData("Merge pull request #5 from x/y")]
+    [InlineData("Merge branch 'main' into feature")]
+    [InlineData("update readme")]
+    [InlineData("")]
+    [InlineData("feat:missing space")]
+    [InlineData("feat(): empty scope")]
+    public void TryParse_NonConventionalMessage_ReturnsFalseWithNullResult(string message)
+    {
+        var ok = new ConventionalCommitParser().TryParse(Commit(message), out var result);
 
         Assert.False(ok);
         Assert.Null(result);
     }
 
+    private static RawCommit Commit(string message) =>
+        new("abc123", message, "Jane Doe", Date);
+
     private static ConventionalCommit Parse(string message)
     {
-        var ok = new ConventionalCommitParser().TryParse(new RawCommit("sha", message, "author", Date), out var result);
+        var ok = new ConventionalCommitParser().TryParse(Commit(message), out var result);
         Assert.True(ok);
         return result!;
     }
