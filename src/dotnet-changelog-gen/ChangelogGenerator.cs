@@ -34,10 +34,66 @@ public sealed class ChangelogGenerator : IChangelogGenerator
     }
 
     /// <inheritdoc />
-    public Task<ChangelogRelease> BuildAsync(ChangelogOptions options, CancellationToken cancellationToken = default)
+    public async Task<ChangelogRelease> BuildAsync(ChangelogOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
-        throw new NotImplementedException();
+
+        IReadOnlyList<RawCommit> rawCommits = await _commitSource.GetCommitsAsync(
+            options.RepositoryPath, options.FromRef, options.ToRef, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        List<ConventionalCommit> commits = ParseCommits(rawCommits, options);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyDictionary<string, PullRequestInfo> pullRequests = new Dictionary<string, PullRequestInfo>();
+        if (_pullRequestProvider is not null && commits.Count > 0)
+        {
+            pullRequests = await _pullRequestProvider.GetPullRequestsAsync(
+                commits.Select(c => c.Sha).ToList(), cancellationToken);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        List<ChangelogEntry> entries = commits
+            .Select(c => new ChangelogEntry(c, pullRequests.GetValueOrDefault(c.Sha)))
+            .ToList();
+
+        var sections = ChangelogSectionGrouper.Group(entries, options);
+        string version = options.Version ?? VersionBumpInferrer.InferNextVersion(options.FromRef, entries);
+
+        DateOnly? date = options.ReleaseDate;
+        if (date is null && options.Version is not null)
+        {
+            date = DateOnly.FromDateTime(DateTime.UtcNow);
+        }
+
+        if (version == "Unreleased")
+        {
+            date = null;
+        }
+
+        bool hasBreakingChanges = entries.Any(e => e.Commit.IsBreaking);
+
+        return new ChangelogRelease(version, date, sections, hasBreakingChanges);
+    }
+
+    private List<ConventionalCommit> ParseCommits(IReadOnlyList<RawCommit> rawCommits, ChangelogOptions options)
+    {
+        var commits = new List<ConventionalCommit>(rawCommits.Count);
+        foreach (RawCommit raw in rawCommits)
+        {
+            if (_parser.TryParse(raw, out ConventionalCommit? commit) && commit is not null)
+            {
+                commits.Add(commit);
+            }
+            else if (!options.IgnoreNonConventionalCommits)
+            {
+                string shortSha = raw.Sha[..Math.Min(7, raw.Sha.Length)];
+                string firstLine = raw.Message.Split('\n', 2)[0].TrimEnd('\r');
+                throw new FormatException($"Commit {shortSha} is not a conventional commit: {firstLine}");
+            }
+        }
+
+        return commits;
     }
 
     /// <inheritdoc />
