@@ -37,6 +37,7 @@ public sealed class ChangelogGenerator : IChangelogGenerator
     public async Task<ChangelogRelease> BuildAsync(ChangelogOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ChangelogOptionsValidator.ThrowIfInvalid(options);
 
         IReadOnlyList<RawCommit> rawCommits = await _commitSource.GetCommitsAsync(
             options.RepositoryPath, options.FromRef, options.ToRef, cancellationToken);

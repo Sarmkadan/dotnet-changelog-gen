@@ -239,13 +239,23 @@ public sealed class ChangelogGeneratorTests
         var generator = CreateGenerator(
             new RawCommit("eeeeeee1111", "fix: thing", "E", DateTimeOffset.UnixEpoch));
 
-        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions
-        {
-            ReleaseDate = new DateOnly(2026, 1, 2),
-        });
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
 
         Assert.Equal("Unreleased", release.Version);
         Assert.Null(release.Date);
+    }
+
+    [Fact]
+    public async Task BuildAsync_InvalidOptions_ThrowsBeforeReadingCommits()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo>());
+        var generator = CreateGenerator(provider,
+            new RawCommit("kkkkkkk1111", "feat: add thing", "K", DateTimeOffset.UnixEpoch));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            generator.BuildAsync(new ChangelogOptions { ReleaseDate = new DateOnly(2026, 1, 2) }));
+
+        Assert.Equal(0, provider.CallCount);
     }
 
     [Fact]
