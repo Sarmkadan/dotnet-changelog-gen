@@ -111,6 +111,109 @@ Sample bullet with all toggles at their defaults, then with each one turned off:
 - expose bulk export endpoint ([#142](https://github.com/acme/widgets/pull/142)) @vzaiets ([3f2a9c1](https://github.com/acme/widgets/commit/3f2a9c1...))
 ```
 
+## Running in CI
+
+The generator is built to run unattended on a release. The sections below cover version inference, custom section titles, updating `CHANGELOG.md` in place, and a minimal GitHub Actions workflow.
+
+### Version inference
+
+When `ChangelogOptions.Version` is `null`, `ChangelogGenerator` calls `VersionBumpInferrer.InferNextVersion` to compute the next version from `FromRef` and the change set:
+
+- any breaking change (a `!` after the type, or a `BREAKING CHANGE:` footer) bumps the major number
+- `feat` bumps the minor number
+- `fix`, `perf` or `revert` bumps the patch number
+- on a `0.x.y` previous version, a breaking change bumps the minor number instead
+- when `FromRef` is `null` or not a semantic version tag, the version is `Unreleased` and the heading has no date
+
+| Previous tag | Change set | Next version |
+|---|---|---|
+| `v1.2.0` | `fix` only | `1.2.1` |
+| `v1.2.0` | `feat` and `fix` | `1.3.0` |
+| `v1.2.0` | `feat!` or a `BREAKING CHANGE:` footer | `2.0.0` |
+| `v0.4.0` | `feat!` or a `BREAKING CHANGE:` footer | `0.5.0` |
+
+The leading `v` is dropped from the result. If no commit in the range is a `feat`, `fix`, `perf`, `revert` or breaking change (for example, only `chore` or `docs` commits), the next version equals the previous one, so set `Version` explicitly for that release.
+
+### Custom sections
+
+`Sections` maps commit types to section titles and sets their display order. Types missing from the map are dropped unless `IncludeUnknownTypes` is on, in which case they are collected under `UnknownTypesSection` (default `Other`). Setting `BreakingChangesSection` to `null` keeps breaking commits in their type section instead of a separate `Breaking Changes` heading:
+
+```csharp
+var options = new ChangelogOptions
+{
+    FromRef = "v1.2.0",
+    Version = "1.3.0",
+    Sections = new Dictionary<string, string>
+    {
+        ["feat"] = "Features",
+        ["fix"] = "Bug Fixes",
+        ["perf"] = "Performance",
+    },
+    IncludeUnknownTypes = true,
+    UnknownTypesSection = "Other",
+    BreakingChangesSection = null, // inline breaking changes in their type section
+};
+```
+
+With this mapping, `docs` and `chore` commits land under `Other`, and `revert` commits (which still bump the patch number) also land under `Other`.
+
+### Updating CHANGELOG.md
+
+Render the release with `GenerateAsync`, then pass the Markdown to `ChangelogFileUpdater`:
+
+```csharp
+string markdown = await generator.GenerateAsync(options);
+await ChangelogFileUpdater.UpdateFileAsync("CHANGELOG.md", markdown);
+```
+
+The new release is inserted directly above the first `## ` heading, so it sits below the `# Changelog` title and newest releases stay on top. If the file already has a `## [<version>]` heading for the same version, that section is replaced instead of duplicated, so re-running a release is safe. A missing file is treated as empty.
+
+### GitHub Actions example
+
+The workflow below runs on version tags. `fetch-depth: 0` is mandatory: a default shallow checkout does not contain the tags, so `FromRef` cannot be resolved and the previous release cannot be found.
+
+```yaml
+name: Changelog
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # required so that the tags are visible
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Generate CHANGELOG.md entry
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 "${REF_NAME}^")
+          # (planned) tools/release-notes is a placeholder console project that calls
+          # ChangelogGenerator and ChangelogFileUpdater; the library itself ships no CLI.
+          dotnet run --project tools/release-notes -- --from "$PREV_TAG" --version "${REF_NAME#v}"
+
+      - name: Commit CHANGELOG.md
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git diff --cached --quiet && exit 0
+          git commit -m "docs(changelog): release ${{ github.ref_name }}"
+          git push origin HEAD:main # tag checkouts are detached, so push the branch explicitly
+```
+
 ## Installation
 
 ```bash
