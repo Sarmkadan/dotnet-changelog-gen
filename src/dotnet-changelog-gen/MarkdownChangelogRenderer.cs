@@ -1,0 +1,80 @@
+using System.Globalization;
+using System.Text;
+using DotnetChangelogGen.Models;
+
+namespace DotnetChangelogGen;
+
+/// <summary>
+/// Default <see cref="IChangelogRenderer"/>: renders a release as Keep a Changelog Markdown.
+/// </summary>
+public sealed class MarkdownChangelogRenderer : IChangelogRenderer
+{
+    private const string LineSeparator = "\n";
+    private const string DateFormat = "yyyy-MM-dd";
+
+    /// <summary>
+    /// Renders a release as a version heading followed by one <c>###</c> block per non-empty section.
+    /// </summary>
+    /// <param name="release">The release to render.</param>
+    /// <param name="options">Options controlling links, headings and formatting.</param>
+    /// <returns>The Markdown text, terminated by a single newline.</returns>
+    public string Render(ChangelogRelease release, ChangelogOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(release);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var builder = new StringBuilder();
+
+        builder.Append("## [").Append(release.Version).Append(']');
+        if (release.Date is { } date)
+        {
+            builder.Append(" - ").Append(date.ToString(DateFormat, CultureInfo.InvariantCulture));
+        }
+
+        builder.Append(LineSeparator);
+
+        foreach (var (title, entries) in release.Sections)
+        {
+            if (entries.Count == 0)
+            {
+                continue;
+            }
+
+            builder.Append(LineSeparator);
+            builder.Append("### ").Append(title).Append(LineSeparator);
+
+            foreach (var entry in entries)
+            {
+                builder.Append("- ").Append(FormatEntry(entry, options)).Append(LineSeparator);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Formats a single changelog bullet (without the leading <c>- </c>).
+    /// </summary>
+    /// <param name="entry">The entry to format.</param>
+    /// <param name="options">Options controlling links, headings and formatting.</param>
+    /// <returns>The bullet text, e.g. <c>**api:** expose bulk export endpoint</c>.</returns>
+    public string FormatEntry(ChangelogEntry entry, ChangelogOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var commit = entry.Commit;
+        var builder = new StringBuilder();
+
+        if (options.IncludeScope && commit.Scope is not null)
+        {
+            builder.Append("**").Append(commit.Scope).Append(":** ");
+        }
+
+        builder.Append(commit.Description);
+
+        // Links (commit SHA, #PR) and authors (@login) are appended here in a follow-up change.
+
+        return builder.ToString();
+    }
+}
