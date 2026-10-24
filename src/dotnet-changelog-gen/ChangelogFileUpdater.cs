@@ -14,7 +14,7 @@ public static class ChangelogFileUpdater
 
     /// <summary>
     /// Inserts a rendered release directly above the first release heading. When the changelog already has a
-    /// section with the same heading as the rendered release, that section is replaced instead.
+    /// section for the same version as the rendered release, that section is replaced instead.
     /// </summary>
     /// <param name="existingContent">The current changelog text; may be empty or whitespace.</param>
     /// <param name="renderedRelease">The release block to insert, as produced by <see cref="IChangelogRenderer"/>.</param>
@@ -33,14 +33,16 @@ public static class ChangelogFileUpdater
         }
 
         var lines = existing.Split('\n');
-        var heading = release.Split('\n', 2)[0].TrimEnd();
+        var version = ReleaseVersion(release.Split('\n', 2)[0]);
 
         int start;
         int end;
-        int sameHeading = Array.FindIndex(lines, line => line.TrimEnd() == heading);
-        if (sameHeading >= 0)
+        int sameVersion = version is null
+            ? -1
+            : Array.FindIndex(lines, line => ReleaseVersion(line) == version);
+        if (sameVersion >= 0)
         {
-            start = sameHeading;
+            start = sameVersion;
             end = FindNextReleaseHeading(lines, start + 1);
         }
         else
@@ -101,6 +103,21 @@ public static class ChangelogFileUpdater
     }
 
     private static string Normalize(string text) => text.Replace(CarriageReturnLineFeed, LineSeparator, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Extracts the version from a heading such as <c>## [1.3.0] - 2026-09-24</c>; returns <see langword="null"/>
+    /// for any other line.
+    /// </summary>
+    private static string? ReleaseVersion(string line)
+    {
+        if (!line.StartsWith("## [", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        int close = line.IndexOf(']', 4);
+        return close < 0 ? null : line[4..close];
+    }
 
     private static int FindNextReleaseHeading(string[] lines, int from)
     {
