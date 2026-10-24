@@ -15,14 +15,28 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
 
     /// <summary>
     /// Renders a release as a version heading followed by one <c>###</c> block per non-empty section.
+    /// When <see cref="ChangelogOptions.IncludeCommitLinks"/> is <see langword="true"/> but
+    /// <see cref="ChangelogOptions.RepositoryUrl"/> is <see langword="null"/>, the commit link is omitted.
     /// </summary>
     /// <param name="release">The release to render.</param>
     /// <param name="options">Options controlling links, headings and formatting.</param>
     /// <returns>The Markdown text, terminated by a single newline.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="release"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="release"/> has a <see langword="null"/> or whitespace <see cref="ChangelogRelease.Version"/>, or a <see langword="null"/> <see cref="ChangelogRelease.Sections"/>.</exception>
     public string Render(ChangelogRelease release, ChangelogOptions options)
     {
         ArgumentNullException.ThrowIfNull(release);
         ArgumentNullException.ThrowIfNull(options);
+
+        if (string.IsNullOrWhiteSpace(release.Version))
+        {
+            throw new ArgumentException("Release version must not be null or whitespace.", nameof(release));
+        }
+
+        if (release.Sections is null)
+        {
+            throw new ArgumentException("Release sections must not be null.", nameof(release));
+        }
 
         var builder = new StringBuilder();
 
@@ -59,10 +73,17 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
     /// <param name="entry">The entry to format.</param>
     /// <param name="options">Options controlling links, headings and formatting.</param>
     /// <returns>The bullet text, e.g. <c>**api:** expose bulk export endpoint</c>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entry"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="entry"/>.<see cref="ChangelogEntry.Commit"/> is <see langword="null"/>.</exception>
     public string FormatEntry(ChangelogEntry entry, ChangelogOptions options)
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(options);
+
+        if (entry.Commit is null)
+        {
+            throw new ArgumentException("Changelog entry must have a commit.", nameof(entry));
+        }
 
         var commit = entry.Commit;
         var pullRequest = entry.PullRequest;
