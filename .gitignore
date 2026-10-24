@@ -34,3 +34,5 @@ coverage*.xml
 *.log
 .DS_Store
 launchSettings.json
+BenchmarkDotNet.Artifacts/
+.aider*
