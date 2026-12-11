@@ -35,9 +35,23 @@ public static class ChangelogOptionsValidator
         ValidateVersion(options, errors);
         ValidateSections(options, errors);
 
-        if (options.IncludeUnknownTypes && string.IsNullOrWhiteSpace(options.UnknownTypesSection))
+        if (options.IncludeUnknownTypes)
         {
-            errors.Add("UnknownTypesSection must not be null or whitespace when IncludeUnknownTypes is set");
+            if (string.IsNullOrWhiteSpace(options.UnknownTypesSection))
+            {
+                errors.Add("UnknownTypesSection must not be null or whitespace when IncludeUnknownTypes is set");
+            }
+            else if (ContainsLineBreak(options.UnknownTypesSection))
+            {
+                errors.Add("UnknownTypesSection must not contain line breaks");
+            }
+
+            // Unknown types grouped under the breaking-changes heading would mix unrelated entries.
+            if (options.BreakingChangesSection is not null
+                && string.Equals(options.BreakingChangesSection, options.UnknownTypesSection, StringComparison.Ordinal))
+            {
+                errors.Add("UnknownTypesSection duplicates BreakingChangesSection");
+            }
         }
 
         if (options.RepositoryUrl is { } url && (!url.IsAbsoluteUri
@@ -126,6 +140,8 @@ public static class ChangelogOptionsValidator
 
     private static void ValidateSections(ChangelogOptions options, List<string> errors)
     {
+        ValidateBreakingChangesSection(options, errors);
+
         if (options.Sections is null || options.Sections.Count == 0)
         {
             errors.Add("Sections must contain at least one entry");
@@ -138,11 +154,22 @@ public static class ChangelogOptionsValidator
             {
                 errors.Add("Sections must not contain a null or whitespace commit type");
             }
+            else if (section.Key != section.Key.Trim())
+            {
+                // Commit types are matched literally, so padded keys would never match and their section stays empty.
+                errors.Add($"Section commit type '{section.Key}' must not have leading or trailing whitespace");
+            }
 
             if (string.IsNullOrWhiteSpace(section.Value))
             {
                 errors.Add($"Section title for commit type '{section.Key}' must not be null or whitespace");
                 continue;
+            }
+
+            // Titles are written as Markdown headings, so a line break would inject extra lines.
+            if (ContainsLineBreak(section.Value))
+            {
+                errors.Add($"Section title for commit type '{section.Key}' must not contain line breaks");
             }
 
             // Two commit types may share one title; the grouper merges them. A title that collides with the
@@ -159,4 +186,24 @@ public static class ChangelogOptionsValidator
             }
         }
     }
+
+    // BreakingChangesSection is null to disable the section; an empty or whitespace title would still render a heading.
+    private static void ValidateBreakingChangesSection(ChangelogOptions options, List<string> errors)
+    {
+        if (options.BreakingChangesSection is not { } title)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            errors.Add("BreakingChangesSection must not be empty or whitespace; use null to disable the section");
+        }
+        else if (ContainsLineBreak(title))
+        {
+            errors.Add("BreakingChangesSection must not contain line breaks");
+        }
+    }
+
+    private static bool ContainsLineBreak(string value) => value.Contains('\n') || value.Contains('\r');
 }

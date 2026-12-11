@@ -171,6 +171,93 @@ public sealed class ChangelogOptionsValidatorTests
         Assert.Contains(ChangelogOptionsValidator.Validate(options), e => e.Contains("UnknownTypesSection must not be null or whitespace"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public void Validate_BlankBreakingChangesSection_ReportsError(string section)
+    {
+        var options = new ChangelogOptions { BreakingChangesSection = section };
+
+        Assert.Contains(ChangelogOptionsValidator.Validate(options), e => e.Contains("BreakingChangesSection must not be empty or whitespace"));
+    }
+
+    [Fact]
+    public void Validate_NullBreakingChangesSection_IsValid()
+    {
+        var options = new ChangelogOptions { BreakingChangesSection = null };
+
+        Assert.Empty(ChangelogOptionsValidator.Validate(options));
+    }
+
+    [Fact]
+    public void Validate_UnknownTypesSectionEqualToBreakingSection_ReportsErrorOnlyWhenIncluded()
+    {
+        var included = new ChangelogOptions
+        {
+            BreakingChangesSection = "Other",
+            IncludeUnknownTypes = true,
+            UnknownTypesSection = "Other",
+        };
+        var excluded = new ChangelogOptions
+        {
+            BreakingChangesSection = "Other",
+            IncludeUnknownTypes = false,
+            UnknownTypesSection = "Other",
+        };
+
+        Assert.Contains(ChangelogOptionsValidator.Validate(included), e => e.Contains("duplicates BreakingChangesSection"));
+        Assert.DoesNotContain(ChangelogOptionsValidator.Validate(excluded), e => e.Contains("duplicates BreakingChangesSection"));
+    }
+
+    [Fact]
+    public void Validate_SectionTitleWithLineBreak_ReportsError()
+    {
+        var options = new ChangelogOptions
+        {
+            Sections = new Dictionary<string, string> { ["feat"] = "Added\n" },
+        };
+
+        Assert.Contains(
+            ChangelogOptionsValidator.Validate(options),
+            e => e.Contains("'feat'") && e.Contains("line breaks"));
+    }
+
+    [Fact]
+    public void Validate_BreakingChangesSectionWithLineBreak_ReportsError()
+    {
+        var options = new ChangelogOptions { BreakingChangesSection = "Breaking\r\nChanges" };
+
+        Assert.Contains(ChangelogOptionsValidator.Validate(options), e => e.Contains("BreakingChangesSection must not contain line breaks"));
+    }
+
+    [Fact]
+    public void Validate_SectionKeyWithSurroundingWhitespace_ReportsError()
+    {
+        var options = new ChangelogOptions
+        {
+            Sections = new Dictionary<string, string> { [" feat"] = "Added" },
+        };
+
+        Assert.Contains(ChangelogOptionsValidator.Validate(options), e => e.Contains("leading or trailing whitespace"));
+    }
+
+    [Fact]
+    public void Validate_EmptySectionsAndBlankBreakingSection_ReportsBothErrors()
+    {
+        var options = new ChangelogOptions
+        {
+            Sections = new Dictionary<string, string>(),
+            BreakingChangesSection = " ",
+        };
+
+        IReadOnlyList<string> errors = ChangelogOptionsValidator.Validate(options);
+
+        Assert.Equal(2, errors.Count);
+        Assert.Contains(errors, e => e.Contains("Sections must contain at least one entry"));
+        Assert.Contains(errors, e => e.Contains("BreakingChangesSection must not be empty or whitespace"));
+    }
+
     [Fact]
     public void Validate_CommitLinksWithoutRepositoryUrl_IsWarningNotError()
     {
