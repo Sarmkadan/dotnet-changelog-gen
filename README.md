@@ -75,7 +75,7 @@ The token is optional and is sent as a bearer credential when set:
 
 - **Public repositories:** no token or scope is needed. Unauthenticated requests are limited to 60 per hour per IP, and the provider sends one request per commit, so a large release can exhaust this quickly.
 - **Private repositories, or higher limits:** pass a token. A fine-grained token with `contents:read` on the repository is enough. Authenticated requests are limited to 5,000 per hour.
-- **Rate limits:** when the limit is hit, GitHub responds with 403 or 429, and `GenerateAsync` throws an `HttpRequestException` carrying that status code. No partial changelog is returned. The provider runs at most 4 requests in parallel.
+- **Rate limits:** when the limit is hit, GitHub responds with 403 or 429, and `GenerateAsync` throws an `HttpRequestException` carrying that status code with a message that gives the reset time and suggests a token, while commits GitHub does not know (such as unpushed ones, HTTP 422) are skipped; no partial changelog is returned. The provider runs at most 4 requests in parallel.
 
 ### Offline / custom sources
 

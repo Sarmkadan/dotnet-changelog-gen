@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DotnetChangelogGen.Models;
@@ -18,6 +20,8 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
 {
     private const int MaxConcurrentRequests = 4;
     private const int ErrorBodySnippetLength = 512;
+    private const int MaxErrorBodyBytes = 4_096;
+    private const long MaxUnixSeconds = 253_402_300_799;
     private const int MinShaLength = 7;
     private const int MaxShaLength = 40;
 
@@ -181,14 +185,20 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            // 422 means GitHub does not know the SHA, e.g. a commit that was never pushed; it simply has no PR.
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
             {
                 return null;
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (IsRateLimited(response))
+                {
+                    throw CreateRateLimitException(response, sha);
+                }
+
+                var body = await ReadErrorBodyAsync(response.Content, cancellationToken).ConfigureAwait(false);
                 throw new HttpRequestException(
                     $"GitHub API returned {(int)response.StatusCode} for commit {sha}: {Snippet(body)}",
                     null,
@@ -366,5 +376,88 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
         return body.Length <= ErrorBodySnippetLength
             ? body
             : body[..ErrorBodySnippetLength] + "...";
+    }
+
+    /// <summary>
+    /// Reads at most <see cref="MaxErrorBodyBytes"/> bytes so that a misbehaving server cannot make the process buffer an unbounded body.
+    /// </summary>
+    private static async Task<string> ReadErrorBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+        var buffer = new byte[MaxErrorBodyBytes];
+        var length = 0;
+        while (length < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(length), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            length += read;
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, length);
+    }
+
+    private static bool IsRateLimited(HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            return true;
+        }
+
+        if (response.StatusCode != HttpStatusCode.Forbidden)
+        {
+            return false;
+        }
+
+        return FirstHeaderValue(response, "x-ratelimit-remaining") == "0" || response.Headers.RetryAfter is not null;
+    }
+
+    private HttpRequestException CreateRateLimitException(HttpResponseMessage response, string sha)
+    {
+        var resetText = ReadResetTime(response) is { } reset
+            ? $"the limit resets at {reset.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)} UTC"
+            : "the reset time is unknown";
+
+        var tokenHint = _httpClient.DefaultRequestHeaders.Authorization is null
+            ? " Pass a token to GitHubPullRequestProvider to raise the limit to 5,000 requests per hour."
+            : string.Empty;
+
+        return new HttpRequestException(
+            $"GitHub API rate limit exceeded while looking up commit {sha}; {resetText}.{tokenHint}",
+            null,
+            response.StatusCode);
+    }
+
+    private static DateTimeOffset? ReadResetTime(HttpResponseMessage response)
+    {
+        if (long.TryParse(FirstHeaderValue(response, "x-ratelimit-reset"), NumberStyles.None, CultureInfo.InvariantCulture, out var unixSeconds) &&
+            unixSeconds is >= 0 and <= MaxUnixSeconds)
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+        }
+
+        if (response.Headers.RetryAfter is { } retryAfter)
+        {
+            if (retryAfter.Delta is { } delta)
+            {
+                return DateTimeOffset.UtcNow + delta;
+            }
+
+            if (retryAfter.Date is { } date)
+            {
+                return date;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FirstHeaderValue(HttpResponseMessage response, string name)
+    {
+        return response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
     }
 }
