@@ -183,10 +183,12 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
             return null;
         }
 
-        var pr = root[0];
+        var pr = SelectPullRequest(root, sha);
 
-        var number = pr.GetProperty("number").GetInt32();
-        var title = pr.GetProperty("title").GetString() ?? string.Empty;
+        var number = ReadPullRequestNumber(pr, sha);
+        var title = pr.TryGetProperty("title", out var titleElement) && titleElement.ValueKind == JsonValueKind.String
+            ? titleElement.GetString() ?? string.Empty
+            : string.Empty;
 
         // "ghost" is GitHub's placeholder for deleted accounts; user can be null for them.
         var author = "ghost";
@@ -198,8 +200,7 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
             author = login0;
         }
 
-        var htmlUrl = pr.GetProperty("html_url").GetString()
-            ?? throw new InvalidDataException($"Pull request for commit {sha} has no html_url.");
+        var url = ReadHtmlUrl(pr, sha);
 
         var labels = new List<string>();
         if (pr.TryGetProperty("labels", out var labelElements) && labelElements.ValueKind == JsonValueKind.Array)
@@ -213,7 +214,97 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
             }
         }
 
-        return new PullRequestInfo(number, title, author, new Uri(htmlUrl), labels);
+        return new PullRequestInfo(number, title, author, url, labels);
+    }
+
+    /// <summary>
+    /// Picks the pull request that a commit was merged through. GitHub lists every pull request containing the commit,
+    /// including open and abandoned ones, so an element whose <c>merge_commit_sha</c> matches the commit is preferred,
+    /// then any merged pull request, then the first object.
+    /// </summary>
+    private static JsonElement SelectPullRequest(JsonElement array, string sha)
+    {
+        JsonElement? firstObject = null;
+        JsonElement? firstMerged = null;
+
+        foreach (var element in array.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            firstObject ??= element;
+
+            if (!element.TryGetProperty("merged_at", out var mergedAt) || mergedAt.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            firstMerged ??= element;
+
+            if (MergeCommitMatches(element, sha))
+            {
+                return element;
+            }
+        }
+
+        return firstMerged ?? firstObject
+            ?? throw new InvalidDataException(
+                $"GitHub returned an unexpected pull request payload for commit {sha}: array contains no pull request object.");
+    }
+
+    private static bool MergeCommitMatches(JsonElement pr, string sha)
+    {
+        if (!pr.TryGetProperty("merge_commit_sha", out var element) || element.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var mergeCommitSha = element.GetString();
+        if (mergeCommitSha is null || !IsValidSha(mergeCommitSha))
+        {
+            return false;
+        }
+
+        return mergeCommitSha.StartsWith(sha, StringComparison.OrdinalIgnoreCase) ||
+               sha.StartsWith(mergeCommitSha, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int ReadPullRequestNumber(JsonElement pr, string sha)
+    {
+        if (!pr.TryGetProperty("number", out var element) ||
+            element.ValueKind != JsonValueKind.Number ||
+            !element.TryGetInt32(out var number))
+        {
+            throw new InvalidDataException(
+                $"GitHub returned an unexpected pull request payload for commit {sha}: 'number' is missing or not an integer.");
+        }
+
+        return number;
+    }
+
+    private static Uri ReadHtmlUrl(JsonElement pr, string sha)
+    {
+        var htmlUrl = pr.TryGetProperty("html_url", out var element) && element.ValueKind == JsonValueKind.String
+            ? element.GetString()
+            : null;
+
+        if (string.IsNullOrEmpty(htmlUrl))
+        {
+            throw new InvalidDataException(
+                $"GitHub returned an unexpected pull request payload for commit {sha}: 'html_url' is missing or empty.");
+        }
+
+        // Rooted paths such as "/owner/repo/pull/1" are absolute file URIs on Unix, hence the scheme check.
+        if (!Uri.TryCreate(htmlUrl, UriKind.Absolute, out var url) ||
+            (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidDataException(
+                $"GitHub returned an unexpected pull request payload for commit {sha}: 'html_url' is not an absolute http(s) URI.");
+        }
+
+        return url;
     }
 
     private static void ValidateNameSegment(string value, string paramName)
