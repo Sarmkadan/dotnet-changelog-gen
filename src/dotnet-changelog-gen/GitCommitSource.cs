@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using DotnetChangelogGen.Models;
@@ -76,6 +77,28 @@ public sealed class GitCommitSource : ICommitSource
         }
     }
 
+    /// <summary>
+    /// Builds the git argument list. Configuration overrides come first so they apply to <c>log</c>
+    /// regardless of the caller's git config: signature verification output and non-UTF-8 log encodings
+    /// would otherwise corrupt the formatted records.
+    /// </summary>
+    internal static IReadOnlyList<string> BuildArguments(string repositoryPath, string range)
+    {
+        return
+        [
+            "-c", "log.showSignature=false",
+            "-c", "i18n.logOutputEncoding=UTF-8",
+            "-c", "core.quotePath=false",
+            "--no-pager",
+            "-C", repositoryPath,
+            "log",
+            "--no-merges",
+            "--no-color",
+            $"--format={GitLogParser.Format}",
+            range,
+        ];
+    }
+
     private async Task<IReadOnlyList<RawCommit>> ReadCommitsAsync(
         string repositoryPath,
         string range,
@@ -88,16 +111,29 @@ public sealed class GitCommitSource : ICommitSource
             RedirectStandardError = true,
             UseShellExecute = false,
             StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
 
-        startInfo.ArgumentList.Add("-C");
-        startInfo.ArgumentList.Add(repositoryPath);
-        startInfo.ArgumentList.Add("log");
-        startInfo.ArgumentList.Add("--no-merges");
-        startInfo.ArgumentList.Add($"--format={GitLogParser.Format}");
-        startInfo.ArgumentList.Add(range);
+        foreach (var argument in BuildArguments(repositoryPath, range))
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
 
-        using var process = Process.Start(startInfo)
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        startInfo.Environment["LC_ALL"] = "C";
+
+        Process? started;
+        try
+        {
+            started = Process.Start(startInfo);
+        }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Git executable '{_gitExecutable}' could not be started. Is git installed and on PATH?", ex);
+        }
+
+        using var process = started
             ?? throw new InvalidOperationException($"Failed to start '{_gitExecutable}'.");
 
         // Drain both pipes concurrently so a full stderr buffer cannot block the process.
