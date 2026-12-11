@@ -28,14 +28,17 @@ public static class GitLogParser
     /// </summary>
     public const string Format = "%H%x1f%an%x1f%aI%x1f%B%x1e";
 
+    private const int ShaPrefixLength = 12;
+
     /// <summary>
     /// Parses raw <c>git log</c> output into commits.
     /// </summary>
     /// <param name="output">Standard output of <c>git log --format=<see cref="Format"/></c>.</param>
     /// <returns>Commits in the order they appear in <paramref name="output"/> (newest first for git).</returns>
     /// <exception cref="FormatException">
-    /// A record does not contain exactly four fields, or its date is not a valid ISO-8601 timestamp.
-    /// The message identifies the failing record by its zero-based index.
+    /// A record has fewer than four fields, its SHA is empty, or its date is not a valid ISO-8601 timestamp.
+    /// The message identifies the failing record by its zero-based index. A record with too few fields also
+    /// includes up to the first 12 characters of its first field, with control characters replaced by <c>?</c>.
     /// </exception>
     public static IReadOnlyList<RawCommit> Parse(string output)
     {
@@ -53,11 +56,18 @@ public static class GitLogParser
                 continue;
             }
 
-            var fields = record.Split(FieldSeparator);
-            if (fields.Length != 4)
+            // The limit keeps any FieldSeparator inside the message field (the last one) verbatim.
+            var fields = record.Split(FieldSeparator, 4);
+            if (fields.Length < 4)
             {
                 throw new FormatException(
-                    $"Record {index} has {fields.Length} fields; expected 4 (sha, author, date, message).");
+                    $"Record {index} (starting '{DescribeSha(fields[0])}') has {fields.Length} fields; " +
+                    "expected 4 (sha, author, date, message).");
+            }
+
+            if (string.IsNullOrWhiteSpace(fields[0]))
+            {
+                throw new FormatException($"Record {index} has an empty commit SHA.");
             }
 
             var date = ParseDate(fields[2], index);
@@ -67,6 +77,12 @@ public static class GitLogParser
         }
 
         return commits;
+    }
+
+    private static string DescribeSha(string value)
+    {
+        var prefix = value.Length > ShaPrefixLength ? value[..ShaPrefixLength] : value;
+        return new string(prefix.Select(c => char.IsControl(c) ? '?' : c).ToArray());
     }
 
     private static DateTimeOffset ParseDate(string value, int recordIndex)
