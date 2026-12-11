@@ -7,17 +7,22 @@ namespace DotnetChangelogGen;
 /// </summary>
 /// <remarks>
 /// Useful for tests and for consumers that already have pull request data from another system.
-/// SHA keys are compared case-insensitively. A requested SHA that is not stored verbatim is matched as a prefix
-/// of a stored SHA, so short SHAs work. Each returned entry is keyed by the SHA that was requested.
+/// SHA keys are compared case-insensitively. Keys may be full or abbreviated SHAs of at least 7 characters.
+/// A requested SHA matches a stored key that equals it, or that it is a prefix of, or that is a prefix of it.
+/// Keys shorter than 7 characters match only exactly. Each returned entry is keyed by the SHA that was requested.
 /// </remarks>
 public sealed class InMemoryPullRequestProvider : IPullRequestProvider
 {
+    private const int MinAbbreviatedShaLength = 7;
+
     private readonly Dictionary<string, PullRequestInfo> _pullRequestsBySha;
 
     /// <summary>
     /// Creates a provider over <paramref name="pullRequestsBySha"/>.
     /// </summary>
-    /// <param name="pullRequestsBySha">Pull requests keyed by full commit SHA. The map is copied.</param>
+    /// <param name="pullRequestsBySha">
+    /// Pull requests keyed by full or abbreviated (at least 7 characters) commit SHA. The map is copied.
+    /// </param>
     public InMemoryPullRequestProvider(IReadOnlyDictionary<string, PullRequestInfo> pullRequestsBySha)
     {
         ArgumentNullException.ThrowIfNull(pullRequestsBySha);
@@ -28,7 +33,7 @@ public sealed class InMemoryPullRequestProvider : IPullRequestProvider
     /// <summary>
     /// Stores <paramref name="pullRequest"/> under <paramref name="sha"/>, replacing any existing entry for that SHA.
     /// </summary>
-    /// <param name="sha">Full commit SHA.</param>
+    /// <param name="sha">Full or abbreviated (at least 7 characters) commit SHA.</param>
     /// <param name="pullRequest">Pull request that introduced the commit.</param>
     /// <returns>This provider, so calls can be chained.</returns>
     public InMemoryPullRequestProvider Add(string sha, PullRequestInfo pullRequest)
@@ -42,7 +47,7 @@ public sealed class InMemoryPullRequestProvider : IPullRequestProvider
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">
-    /// A requested short SHA is a prefix of more than one stored SHA.
+    /// A requested SHA matches more than one stored key.
     /// </exception>
     public Task<IReadOnlyDictionary<string, PullRequestInfo>> GetPullRequestsAsync(
         IReadOnlyCollection<string> commitShas,
@@ -67,9 +72,7 @@ public sealed class InMemoryPullRequestProvider : IPullRequestProvider
                 continue;
             }
 
-            var matches = _pullRequestsBySha
-                .Where(entry => entry.Key.StartsWith(sha, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var matches = FindAbbreviationMatches(sha);
 
             if (matches.Count == 1)
             {
@@ -83,5 +86,28 @@ public sealed class InMemoryPullRequestProvider : IPullRequestProvider
         }
 
         return Task.FromResult<IReadOnlyDictionary<string, PullRequestInfo>>(result);
+    }
+
+    private List<KeyValuePair<string, PullRequestInfo>> FindAbbreviationMatches(string sha)
+    {
+        var matches = new List<KeyValuePair<string, PullRequestInfo>>();
+
+        foreach (var entry in _pullRequestsBySha)
+        {
+            if (IsAbbreviationPair(sha, entry.Key))
+            {
+                matches.Add(entry);
+            }
+        }
+
+        return matches;
+    }
+
+    private static bool IsAbbreviationPair(string sha, string storedSha)
+    {
+        var (shorter, longer) = sha.Length <= storedSha.Length ? (sha, storedSha) : (storedSha, sha);
+
+        return shorter.Length >= MinAbbreviatedShaLength
+            && longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase);
     }
 }
