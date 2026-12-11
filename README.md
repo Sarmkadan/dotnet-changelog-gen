@@ -77,6 +77,17 @@ The token is optional and is sent as a bearer credential when set:
 - **Private repositories, or higher limits:** pass a token. A fine-grained token with `contents:read` on the repository is enough. Authenticated requests are limited to 5,000 per hour.
 - **Rate limits:** when the limit is hit, GitHub responds with 403 or 429, and `GenerateAsync` throws an `HttpRequestException` carrying that status code with a message that gives the reset time and suggests a token, while commits GitHub does not know (such as unpushed ones, HTTP 422) are skipped; no partial changelog is returned. The provider runs at most 4 requests in parallel.
 
+### GitHub Enterprise Server
+
+For GitHub Enterprise Server, set the client's base address to the API root, which includes the `/api/v3` path prefix:
+
+```csharp
+var http = new HttpClient { BaseAddress = new Uri("https://ghe.example.com/api/v3/") };
+var prs = new GitHubPullRequestProvider(http, "acme", "widgets", Environment.GetEnvironmentVariable("GHE_TOKEN"));
+```
+
+A base address without the trailing slash is accepted too, and the provider adds it. The address must be absolute with an `http` or `https` scheme.
+
 ### Offline / custom sources
 
 `InMemoryCommitSource` and `InMemoryPullRequestProvider` let you generate a changelog without touching git or GitHub, for tests or for repositories mirrored from another system. Refs are matched as SHA prefixes, so `FromRef` and `ToRef` must be SHAs rather than tag names:

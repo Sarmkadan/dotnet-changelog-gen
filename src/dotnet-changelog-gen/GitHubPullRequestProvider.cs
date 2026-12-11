@@ -49,6 +49,8 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
     /// </exception>
     /// <remarks>
     /// All arguments are validated before <paramref name="httpClient"/> is modified, so a rejected call leaves it untouched.
+    /// A <see cref="HttpClient.BaseAddress"/> without a trailing slash is given one, so a GitHub Enterprise Server base
+    /// address such as <c>https://ghe.example.com/api/v3</c> keeps its path prefix.
     /// </remarks>
     public GitHubPullRequestProvider(HttpClient httpClient, string owner, string repository, string? token = null)
     {
@@ -61,11 +63,11 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
             ArgumentException.ThrowIfNullOrWhiteSpace(token, nameof(token));
         }
 
+        ConfigureBaseAddress(httpClient);
+
         _httpClient = httpClient;
         _owner = owner;
         _repository = repository;
-
-        _httpClient.BaseAddress ??= DefaultBaseAddress;
 
         SetHeader(_httpClient.DefaultRequestHeaders, "Accept", "application/vnd.github+json");
         SetHeader(_httpClient.DefaultRequestHeaders, "User-Agent", "dotnet-changelog-gen");
@@ -346,6 +348,37 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
         }
 
         return url;
+    }
+
+    /// <summary>
+    /// Sets the default base address when none is configured, and otherwise appends a trailing slash to the path
+    /// so that relative request paths resolve beneath it. Throws before any assignment when the address is unusable.
+    /// </summary>
+    private static void ConfigureBaseAddress(HttpClient httpClient)
+    {
+        var current = httpClient.BaseAddress;
+        if (current is null)
+        {
+            httpClient.BaseAddress = DefaultBaseAddress;
+            return;
+        }
+
+        if (!current.IsAbsoluteUri || current.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("httpClient.BaseAddress must be an absolute http or https URI.", nameof(httpClient));
+        }
+
+        if (!current.AbsolutePath.EndsWith('/'))
+        {
+            var builder = new UriBuilder(current)
+            {
+                Path = current.AbsolutePath + "/",
+                Query = string.Empty,
+                Fragment = string.Empty,
+            };
+
+            httpClient.BaseAddress = builder.Uri;
+        }
     }
 
     private static void ValidateNameSegment(string value, string paramName)
