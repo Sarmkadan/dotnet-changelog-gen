@@ -98,6 +98,37 @@ public sealed class VersionBumpInferrerTests
         Assert.Equal("Unreleased", VersionBumpInferrer.InferNextVersion(previousRef, [Entry("feat")]));
     }
 
+    [Fact]
+    public void InferNextVersion_StablePrevious_Unchanged()
+    {
+        Assert.Equal("1.2.1", VersionBumpInferrer.InferNextVersion("v1.2.0", [Entry("fix")]));
+    }
+
+    [Theory]
+    [InlineData("v1.3.0-rc.1", "fix", false, "1.3.0")]
+    [InlineData("v1.3.0-rc.1", "feat", false, "1.3.0")]
+    [InlineData("v1.3.1-rc.1", "feat", false, "1.4.0")]
+    [InlineData("v2.0.0-beta.2", "feat", true, "2.0.0")]
+    [InlineData("v2.1.0-beta.1", "feat", true, "3.0.0")]
+    [InlineData("v0.5.0-alpha", "feat", true, "0.5.0")]
+    [InlineData("v0.5.1-alpha", "feat", true, "0.6.0")]
+    [InlineData("v1.3.0-rc.1", "chore", false, "1.3.0")]
+    public void InferNextVersion_PreReleasePrevious_TargetsStableOfSameLine(
+        string previousRef,
+        string commitType,
+        bool breaking,
+        string expected)
+    {
+        Assert.Equal(expected, VersionBumpInferrer.InferNextVersion(previousRef, [Entry(commitType, breaking)]));
+    }
+
+    [Fact]
+    public void InferNextVersion_MaxPatch_ThrowsOverflowException()
+    {
+        Assert.Throws<OverflowException>(() =>
+            VersionBumpInferrer.InferNextVersion("1.0.2147483647", [Entry("fix")]));
+    }
+
     private static ChangelogEntry Entry(string type, bool breaking = false)
     {
         var commit = new ConventionalCommit(

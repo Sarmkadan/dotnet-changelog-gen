@@ -136,6 +136,7 @@ When `ChangelogOptions.Version` is `null`, `ChangelogGenerator` calls `VersionBu
 - `feat` bumps the minor number
 - `fix`, `perf` or `revert` bumps the patch number
 - on a `0.x.y` previous version, a breaking change bumps the minor number instead
+- on a pre-release previous version, the next version is the stable release of the same line when the bump does not require moving past it (for example, `v1.3.0-rc.1` with `fix` gives `1.3.0`)
 - when `FromRef` is `null` or not a semantic version tag, the version is `Unreleased` and the heading has no date
 
 | Previous tag | Change set | Next version |
@@ -144,6 +145,8 @@ When `ChangelogOptions.Version` is `null`, `ChangelogGenerator` calls `VersionBu
 | `v1.2.0` | `feat` and `fix` | `1.3.0` |
 | `v1.2.0` | `feat!` or a `BREAKING CHANGE:` footer | `2.0.0` |
 | `v0.4.0` | `feat!` or a `BREAKING CHANGE:` footer | `0.5.0` |
+| `v1.3.0-rc.1` | `fix` only | `1.3.0` |
+| `v2.0.0-beta.2` | `feat!` or a `BREAKING CHANGE:` footer | `2.0.0` |
 
 The leading `v` is dropped from the result. If no commit in the range is a `feat`, `fix`, `perf`, `revert` or breaking change (for example, only `chore` or `docs` commits), the next version equals the previous one, so set `Version` explicitly for that release.
 
