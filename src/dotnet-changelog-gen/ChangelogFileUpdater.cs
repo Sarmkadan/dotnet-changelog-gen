@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 
 namespace DotnetChangelogGen;
@@ -96,24 +97,82 @@ public static class ChangelogFileUpdater
 
     /// <summary>
     /// Reads the changelog at <paramref name="path"/> (treating a missing file as empty), inserts the rendered
-    /// release with <see cref="Insert"/> and writes the result back as UTF-8 without a byte order mark.
+    /// release with <see cref="Insert"/> and writes the result back as UTF-8 without a byte order mark. The parent
+    /// directory is created when it does not exist. The new content is written to a temporary file next to the
+    /// target and moved over it, so the replace is atomic on the same volume: a failure or cancellation leaves the
+    /// previous file intact. A file whose content would not change is not rewritten.
     /// </summary>
-    /// <param name="path">The path of the changelog file to update.</param>
-    /// <param name="renderedRelease">The release block to insert.</param>
-    /// <param name="ct">A token used to cancel the file operations.</param>
-    /// <returns>A task that completes when the file has been written.</returns>
+    /// <param name="path">The path of the changelog file to update; a relative path is resolved against the current directory.</param>
+    /// <param name="renderedRelease">The release block to insert; must not be null, empty or whitespace.</param>
+    /// <param name="ct">A token used to cancel the file operations; a cancelled update leaves the file unchanged.</param>
+    /// <returns>A task that completes when the file has been written or already holds the same content.</returns>
     public static async Task UpdateFileAsync(string path, string renderedRelease, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(renderedRelease);
+        ct.ThrowIfCancellationRequested();
 
-        var existing = File.Exists(path)
-            ? await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)
+        var fullPath = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+        bool exists = File.Exists(fullPath);
+        var existing = exists
+            ? await File.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false)
             : string.Empty;
 
         var updated = Insert(existing, renderedRelease);
+        if (exists && string.Equals(updated, existing, StringComparison.Ordinal))
+        {
+            return;
+        }
 
-        await File.WriteAllTextAsync(path, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct)
-            .ConfigureAwait(false);
+        await ReplaceFileAsync(fullPath, updated, exists, ct).ConfigureAwait(false);
+    }
+
+    private static async Task ReplaceFileAsync(string fullPath, string content, bool targetExists, CancellationToken ct)
+    {
+        var tempName = $"{Path.GetFileName(fullPath)}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4))}.tmp";
+        var tempPath = Path.Combine(Path.GetDirectoryName(fullPath)!, tempName);
+        bool moved = false;
+        try
+        {
+            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content);
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+            }
+
+            if (targetExists && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tempPath, File.GetUnixFileMode(fullPath));
+            }
+
+            ct.ThrowIfCancellationRequested();
+            File.Move(tempPath, fullPath, overwrite: true);
+            moved = true;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                DeleteTempFile(tempPath);
+            }
+        }
+    }
+
+    private static void DeleteTempFile(string tempPath)
+    {
+        try
+        {
+            File.Delete(tempPath);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     private static string Normalize(string text) => text.Replace(CarriageReturnLineFeed, LineSeparator, StringComparison.Ordinal);

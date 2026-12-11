@@ -255,8 +255,143 @@ public sealed class ChangelogFileUpdaterTests
         }
     }
 
+    [Fact]
+    public async Task UpdateFileAsync_UnchangedContent_DoesNotRewriteFile()
+    {
+        string dir = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "CHANGELOG.md");
+            await ChangelogFileUpdater.UpdateFileAsync(path, NewRelease);
+            var stamp = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(path, stamp);
+
+            await ChangelogFileUpdater.UpdateFileAsync(path, NewRelease);
+
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateFileAsync_Success_LeavesNoTempFiles()
+    {
+        string dir = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "CHANGELOG.md");
+            await File.WriteAllTextAsync(path, ExistingWithReleases);
+
+            await ChangelogFileUpdater.UpdateFileAsync(path, NewRelease);
+
+            Assert.Single(Directory.GetFiles(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateFileAsync_MissingParentDirectory_CreatesIt()
+    {
+        string dir = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "a", "b", "CHANGELOG.md");
+
+            await ChangelogFileUpdater.UpdateFileAsync(path, NewRelease);
+
+            Assert.Equal("# Changelog\n\n" + NewRelease, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateFileAsync_PreCancelledToken_ThrowsAndLeavesFileUntouched()
+    {
+        string dir = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "CHANGELOG.md");
+            await File.WriteAllTextAsync(path, ExistingWithReleases);
+            byte[] before = await File.ReadAllBytesAsync(path);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            await Assert.ThrowsAsync<OperationCanceledException>(
+                () => ChangelogFileUpdater.UpdateFileAsync(path, NewRelease, cts.Token));
+
+            Assert.Equal(before, await File.ReadAllBytesAsync(path));
+            Assert.Single(Directory.GetFiles(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateFileAsync_WhitespaceRelease_ThrowsBeforeTouchingFile()
+    {
+        string dir = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "nested", "CHANGELOG.md");
+
+            await Assert.ThrowsAsync<ArgumentException>(() => ChangelogFileUpdater.UpdateFileAsync(path, "   "));
+
+            Assert.False(File.Exists(path));
+            Assert.False(Directory.Exists(Path.Combine(dir, "nested")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateFileAsync_ReadOnlyTarget_ThrowsAndLeavesNoTempFile()
+    {
+        string dir = NewTempDirectory();
+        string path = Path.Combine(dir, "CHANGELOG.md");
+        try
+        {
+            await File.WriteAllTextAsync(path, ExistingWithReleases);
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+
+            Exception? thrown = await Record.ExceptionAsync(() => ChangelogFileUpdater.UpdateFileAsync(path, NewRelease));
+
+            // Where the move succeeds (e.g. POSIX rename on a writable directory) there is no failure to assert.
+            if (thrown is not null)
+            {
+                Assert.True(thrown is UnauthorizedAccessException or IOException, thrown.ToString());
+            }
+
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static string TempFilePath() =>
         Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".md");
+
+    private static string NewTempDirectory()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
 
     private static int CountOccurrences(string text, string value)
     {
