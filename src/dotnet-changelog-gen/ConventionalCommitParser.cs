@@ -55,15 +55,15 @@ public sealed partial class ConventionalCommitParser : IConventionalCommitParser
     }
 
     /// <summary>
-    /// Splits the lines following the header into a body and a footer dictionary. Footers start at the first
-    /// line that matches <see cref="FooterRegex"/> and run to the end of the message; a footer value continues
-    /// across lines until the next footer token.
+    /// Splits the lines following the header into a body and a footer dictionary. The footer block is found by
+    /// <see cref="FindFooterStart"/> and runs to the end of the message; a footer value continues across lines
+    /// until the next footer token.
     /// </summary>
     private static (string? Body, Dictionary<string, string> Footers) ParseBodyAndFooters(string[] lines)
     {
         var footers = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        var footerStart = Array.FindIndex(lines, 1, line => FooterRegex().IsMatch(line));
+        var footerStart = FindFooterStart(lines);
         var bodyEnd = footerStart < 0 ? lines.Length : footerStart;
 
         var body = string.Join('\n', lines, 1, bodyEnd - 1).Trim();
@@ -102,6 +102,47 @@ public sealed partial class ConventionalCommitParser : IConventionalCommitParser
 
         return (body.Length == 0 ? null : body, footers);
     }
+
+    /// <summary>
+    /// Returns the index of the first footer line, or -1 when there is no footer block. The footer block is the
+    /// trailing run of paragraphs that each start with a line matching <see cref="FooterRegex"/>; a paragraph
+    /// starting with any other line ends the run and stays in the body. A line starting with
+    /// <c>BREAKING CHANGE: </c> or <c>BREAKING-CHANGE: </c> always starts the block.
+    /// </summary>
+    private static int FindFooterStart(string[] lines)
+    {
+        var footerStart = -1;
+
+        // lines[0] is the header and lines[1] cannot start a paragraph, so paragraph starts begin at index 2.
+        for (var i = 2; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i]) || !string.IsNullOrWhiteSpace(lines[i - 1]))
+            {
+                continue;
+            }
+
+            if (!FooterRegex().IsMatch(lines[i]))
+            {
+                footerStart = -1;
+            }
+            else if (footerStart < 0)
+            {
+                footerStart = i;
+            }
+        }
+
+        var breakingStart = Array.FindIndex(lines, 1, IsBreakingChangeLine);
+        if (breakingStart >= 0 && (footerStart < 0 || breakingStart < footerStart))
+        {
+            return breakingStart;
+        }
+
+        return footerStart;
+    }
+
+    private static bool IsBreakingChangeLine(string line) =>
+        line.StartsWith("BREAKING CHANGE: ", StringComparison.Ordinal) ||
+        line.StartsWith("BREAKING-CHANGE: ", StringComparison.Ordinal);
 
     private static string NormalizeToken(string token) =>
         token == "BREAKING-CHANGE" ? BreakingChangeToken : token;

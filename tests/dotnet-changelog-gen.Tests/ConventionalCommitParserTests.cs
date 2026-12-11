@@ -161,6 +161,44 @@ public sealed class ConventionalCommitParserTests
         Assert.Null(result);
     }
 
+    [Fact]
+    public void TryParse_FooterLikeLineInMiddleOfBody_StaysInBody()
+    {
+        var parsed = Parse("fix: handle nulls\n\nNote: this only affects v2 clients.\n\nThe old path is kept for v1.");
+
+        Assert.Equal("Note: this only affects v2 clients.\n\nThe old path is kept for v1.", parsed.Body);
+        Assert.Empty(parsed.Footers);
+    }
+
+    [Fact]
+    public void TryParse_FooterLikeLineWithoutBlankLineBefore_StaysInBody()
+    {
+        var parsed = Parse("feat: x\n\nsome text\nRefs: 1");
+
+        Assert.Contains("Refs: 1", parsed.Body);
+        Assert.Empty(parsed.Footers);
+    }
+
+    [Fact]
+    public void TryParse_TrailingFooterParagraph_StillParsed()
+    {
+        var parsed = Parse("feat: x\n\nbody\n\nRefs: #12\nReviewed-by: Z");
+
+        Assert.Equal("body", parsed.Body);
+        Assert.Equal(2, parsed.Footers.Count);
+        Assert.Equal("#12", parsed.Footers["Refs"]);
+        Assert.Equal("Z", parsed.Footers["Reviewed-by"]);
+    }
+
+    [Fact]
+    public void TryParse_BreakingChangeWithoutBlankLine_StillFooter()
+    {
+        var parsed = Parse("feat: x\nBREAKING CHANGE: gone");
+
+        Assert.True(parsed.IsBreaking);
+        Assert.Equal("gone", parsed.Footers["BREAKING CHANGE"]);
+    }
+
     private static RawCommit Commit(string message) =>
         new("abc123", message, "Jane Doe", Date);
 
