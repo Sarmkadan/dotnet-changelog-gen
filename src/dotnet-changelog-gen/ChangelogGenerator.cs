@@ -1,3 +1,4 @@
+using System.Globalization;
 using DotnetChangelogGen.Models;
 
 namespace DotnetChangelogGen;
@@ -55,7 +56,14 @@ public sealed class ChangelogGenerator : IChangelogGenerator
         cancellationToken.ThrowIfCancellationRequested();
 
         List<ChangelogEntry> entries = commits
-            .Select(c => new ChangelogEntry(c, pullRequests.GetValueOrDefault(c.Sha)))
+            .Select(c =>
+            {
+                PullRequestInfo? pullRequest = pullRequests.GetValueOrDefault(c.Sha);
+                ConventionalCommit commit = options.IncludePullRequestLinks
+                    ? StripPullRequestSuffix(c, pullRequest)
+                    : c;
+                return new ChangelogEntry(commit, pullRequest);
+            })
             .ToList();
 
         var sections = ChangelogSectionGrouper.Group(entries, options);
@@ -75,6 +83,28 @@ public sealed class ChangelogGenerator : IChangelogGenerator
         bool hasBreakingChanges = entries.Any(e => e.Commit.IsBreaking);
 
         return new ChangelogRelease(version, date, sections, hasBreakingChanges);
+    }
+
+    /// <summary>
+    /// Removes a trailing <c>(#N)</c> from the description when <paramref name="pullRequest"/> is <c>N</c>.
+    /// Squash and merge-queue commits append the PR number to the subject; the renderer adds it back as a link.
+    /// </summary>
+    /// <returns>The commit with the suffix removed, or the original commit when nothing matches or stripping would leave an empty description.</returns>
+    private static ConventionalCommit StripPullRequestSuffix(ConventionalCommit commit, PullRequestInfo? pullRequest)
+    {
+        if (pullRequest is null)
+        {
+            return commit;
+        }
+
+        string suffix = "(#" + pullRequest.Number.ToString(CultureInfo.InvariantCulture) + ")";
+        if (!commit.Description.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return commit;
+        }
+
+        string description = commit.Description[..^suffix.Length].TrimEnd();
+        return description.Length == 0 ? commit : commit with { Description = description };
     }
 
     private List<ConventionalCommit> ParseCommits(IReadOnlyList<RawCommit> rawCommits, ChangelogOptions options)

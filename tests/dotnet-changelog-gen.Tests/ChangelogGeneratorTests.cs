@@ -282,6 +282,119 @@ public sealed class ChangelogGeneratorTests
         Assert.True(release.HasBreakingChanges);
     }
 
+    [Fact]
+    public async Task BuildAsync_SquashSuffixMatchingResolvedPr_IsStripped()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs1111"] = PullRequest(142) });
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs1111", "feat(api): expose bulk export endpoint (#142)", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("expose bulk export endpoint", entry.Commit.Description);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_SquashSuffix_RendersPrReferenceOnce()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs2222"] = PullRequest(142) });
+        var generator = new ChangelogGenerator(
+            new FakeCommitSource(new RawCommit("sqsqsqs2222", "feat(api): expose bulk export endpoint (#142)", "S", DateTimeOffset.UnixEpoch)),
+            new ConventionalCommitParser(),
+            new MarkdownChangelogRenderer(),
+            provider);
+
+        string output = await generator.GenerateAsync(new ChangelogOptions());
+
+        string line = Assert.Single(output.Split('\n', StringSplitOptions.RemoveEmptyEntries), l => l.StartsWith("- ", StringComparison.Ordinal));
+        Assert.Contains("[#142](https://github.com/acme/widgets/pull/142)", line);
+        Assert.DoesNotContain("(#142) (", line);
+        // "142" appears once in the link text and once in the URL, and nowhere else.
+        Assert.Equal(2, CountOccurrences(line, "142"));
+    }
+
+    [Fact]
+    public async Task BuildAsync_SuffixWithDifferentNumber_IsKept()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs3333"] = PullRequest(142) });
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs3333", "feat: expose bulk export endpoint (#99)", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("expose bulk export endpoint (#99)", entry.Commit.Description);
+    }
+
+    [Fact]
+    public async Task BuildAsync_NoPullRequestResolved_SuffixIsKept()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo>());
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs4444", "feat: expose bulk export endpoint (#142)", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("expose bulk export endpoint (#142)", entry.Commit.Description);
+    }
+
+    [Fact]
+    public async Task BuildAsync_PullRequestLinksDisabled_SuffixIsKept()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs5555"] = PullRequest(142) });
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs5555", "feat: expose bulk export endpoint (#142)", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions { IncludePullRequestLinks = false });
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("expose bulk export endpoint (#142)", entry.Commit.Description);
+    }
+
+    [Fact]
+    public async Task BuildAsync_DescriptionIsOnlySuffix_IsKept()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs6666"] = PullRequest(142) });
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs6666", "fix: (#142)", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("(#142)", entry.Commit.Description);
+    }
+
+    [Fact]
+    public async Task BuildAsync_ReferenceInMiddle_IsKept()
+    {
+        var provider = new FakePullRequestProvider(new Dictionary<string, PullRequestInfo> { ["sqsqsqs7777"] = PullRequest(142) });
+        var generator = CreateGenerator(provider,
+            new RawCommit("sqsqsqs7777", "fix: revert (#142) partially", "S", DateTimeOffset.UnixEpoch));
+
+        ChangelogRelease release = await generator.BuildAsync(new ChangelogOptions());
+
+        ChangelogEntry entry = Assert.Single(Assert.Single(release.Sections).Value);
+        Assert.Equal("revert (#142) partially", entry.Commit.Description);
+    }
+
+    private static PullRequestInfo PullRequest(int number) =>
+        new(number, "Title", "dev", new Uri($"https://github.com/acme/widgets/pull/{number}"), Array.Empty<string>());
+
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int index = text.IndexOf(value, StringComparison.Ordinal);
+             index >= 0;
+             index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     private static ChangelogGenerator CreateGenerator(params RawCommit[] commits) =>
         CreateGenerator(null, commits);
 
