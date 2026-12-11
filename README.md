@@ -107,6 +107,8 @@ The following `ChangelogOptions` properties control what each bullet contains. A
 - `IncludeCommitLinks`: appends a short-SHA link to the commit. Requires `RepositoryUrl`; without it the link is omitted.
 - `IncludeScope`: renders the conventional commit scope as a bold prefix, e.g. `**api:**`.
 
+The scope and description are Markdown-escaped outside code spans, so characters such as `<`, `*`, `_`, `[` and `|` in commit subjects render as text.
+
 Sample bullet with all toggles at their defaults, then with each one turned off:
 
 ```markdown

@@ -93,6 +93,27 @@ public sealed class MarkdownChangelogRendererTests
     }
 
     [Fact]
+    public void FormatEntry_HtmlInDescription_IsEscaped()
+    {
+        var entry = Entry("feat", null, "add <img src=x onerror=alert(1)>");
+
+        string output = new MarkdownChangelogRenderer().FormatEntry(entry, new ChangelogOptions());
+
+        Assert.Contains("\\<img", output);
+        Assert.DoesNotContain("<img", output.Replace("\\<img", string.Empty, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void FormatEntry_ScopeWithAsterisks_IsEscaped()
+    {
+        var entry = Entry("feat", "a**b", "expose endpoint");
+
+        string output = new MarkdownChangelogRenderer().FormatEntry(entry, new ChangelogOptions { IncludeScope = true });
+
+        Assert.StartsWith("**a\\*\\*b:** ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Render_IncludePullRequestLinksTrue_EmitsLinkedReference()
     {
         var release = CreateRelease("1.3.0", new DateOnly(2026, 9, 24), Section("Added", EntryWithPr("feat", null, "expose endpoint", PullRequest)));

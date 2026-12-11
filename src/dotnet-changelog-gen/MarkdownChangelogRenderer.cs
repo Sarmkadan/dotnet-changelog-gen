@@ -91,10 +91,10 @@ public sealed class MarkdownChangelogRenderer : IChangelogRenderer
 
         if (options.IncludeScope && commit.Scope is not null)
         {
-            builder.Append("**").Append(commit.Scope).Append(":** ");
+            builder.Append("**").Append(MarkdownEscaper.EscapeInline(commit.Scope)).Append(":** ");
         }
 
-        builder.Append(commit.Description);
+        builder.Append(MarkdownEscaper.EscapeInline(commit.Description));
 
         var suffixes = new List<string>();
 
