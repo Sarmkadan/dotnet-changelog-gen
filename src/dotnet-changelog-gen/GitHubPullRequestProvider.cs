@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DotnetChangelogGen.Models;
@@ -124,8 +125,38 @@ public sealed class GitHubPullRequestProvider : IPullRequestProvider
         // here; disposing it while lookups are still in flight could fault them.
         var throttle = new SemaphoreSlim(MaxConcurrentRequests);
 
-        var lookups = shas.Select(sha => LookupAsync(sha, throttle, cancellationToken)).ToArray();
-        var results = await Task.WhenAll(lookups).ConfigureAwait(false);
+        // The first real failure cancels the remaining lookups so they do not keep hitting a failing API.
+        // Disposed only after every lookup has completed (the await below is inside this method).
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ExceptionDispatchInfo? firstFailure = null;
+
+        async Task<PullRequestInfo?> LookupAndFailFastAsync(string sha)
+        {
+            try
+            {
+                return await LookupAsync(sha, throttle, linked.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && linked.IsCancellationRequested))
+            {
+                Interlocked.CompareExchange(ref firstFailure, ExceptionDispatchInfo.Capture(ex), null);
+                linked.Cancel();
+                throw;
+            }
+        }
+
+        var lookups = shas.Select(LookupAndFailFastAsync).ToArray();
+
+        PullRequestInfo?[] results;
+        try
+        {
+            results = await Task.WhenAll(lookups).ConfigureAwait(false);
+        }
+        catch when (firstFailure is not null)
+        {
+            // Surface the original failure rather than the TaskCanceledException of the cancelled lookups.
+            firstFailure.Throw();
+            throw;
+        }
 
         var map = new Dictionary<string, PullRequestInfo>(StringComparer.Ordinal);
         for (var i = 0; i < shas.Count; i++)
