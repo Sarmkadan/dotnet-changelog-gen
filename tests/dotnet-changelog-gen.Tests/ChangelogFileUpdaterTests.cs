@@ -95,6 +95,95 @@ public sealed class ChangelogFileUpdaterTests
             output);
     }
 
+    [Fact]
+    public void Insert_FileWithUnreleasedSection_PlacesReleaseBelowUnreleased()
+    {
+        const string existing =
+            "# Changelog\n\n" +
+            "## [Unreleased]\n\n### Added\n- wip\n\n" +
+            "## [1.2.0] - 2026-01-01\n\n- old\n";
+        const string release = "## [1.3.0] - 2026-02-01\n\n### Fixed\n- x\n";
+
+        string output = ChangelogFileUpdater.Insert(existing, release);
+
+        Assert.Equal(
+            "# Changelog\n\n" +
+            "## [Unreleased]\n\n### Added\n- wip\n\n" +
+            "## [1.3.0] - 2026-02-01\n\n### Fixed\n- x\n\n" +
+            "## [1.2.0] - 2026-01-01\n\n- old\n",
+            output);
+    }
+
+    [Fact]
+    public void Insert_OnlyUnreleasedSection_AppendsReleaseAfterIt()
+    {
+        const string existing = "# Changelog\n\n## [Unreleased]\n\n- wip\n";
+
+        string output = ChangelogFileUpdater.Insert(existing, NewRelease);
+
+        Assert.Equal("# Changelog\n\n## [Unreleased]\n\n- wip\n\n" + NewRelease, output);
+    }
+
+    [Fact]
+    public void Insert_LowercaseUnreleasedHeading_IsRecognised()
+    {
+        const string existing = "# Changelog\n\n## [unreleased]\n\n- wip\n";
+
+        string output = ChangelogFileUpdater.Insert(existing, NewRelease);
+
+        Assert.Equal("# Changelog\n\n## [unreleased]\n\n- wip\n\n" + NewRelease, output);
+    }
+
+    [Fact]
+    public void Insert_UnreleasedRelease_ReplacesExistingUnreleasedSection()
+    {
+        const string existing =
+            "# Changelog\n\n" +
+            "## [Unreleased]\n\n### Added\n- wip\n\n" +
+            "## [1.2.0] - 2026-01-01\n\n- old\n";
+        const string release = "## [Unreleased]\n\n### Changed\n- real\n";
+
+        string output = ChangelogFileUpdater.Insert(existing, release);
+
+        Assert.Equal(
+            "# Changelog\n\n" +
+            "## [Unreleased]\n\n### Changed\n- real\n\n" +
+            "## [1.2.0] - 2026-01-01\n\n- old\n",
+            output);
+        Assert.DoesNotContain("- wip", output, StringComparison.Ordinal);
+        Assert.Equal(1, CountOccurrences(output, "## [Unreleased]"));
+    }
+
+    [Fact]
+    public void Insert_PreambleH2WithoutBrackets_ReleaseGoesAboveFirstRealRelease()
+    {
+        const string existing = "# Changelog\n\n## About\n\ntext\n\n## [1.0.0] - 2026-01-01\n\n- a\n";
+
+        string output = ChangelogFileUpdater.Insert(existing, NewRelease);
+
+        Assert.Equal(
+            "# Changelog\n\n## About\n\ntext\n\n" +
+            NewRelease +
+            "\n" +
+            "## [1.0.0] - 2026-01-01\n\n- a\n",
+            output);
+    }
+
+    [Fact]
+    public void Insert_Twice_IsIdempotent()
+    {
+        const string existing =
+            "# Changelog\n\n" +
+            "## [Unreleased]\n\n### Added\n- wip\n\n" +
+            "## [1.2.0] - 2026-01-01\n\n- old\n";
+        const string release = "## [1.3.0] - 2026-02-01\n\n### Fixed\n- x\n";
+
+        string once = ChangelogFileUpdater.Insert(existing, release);
+        string twice = ChangelogFileUpdater.Insert(once, release);
+
+        Assert.Equal(once, twice);
+    }
+
     [Theory]
     [InlineData("## [1.3.0] - 2026-09-24\n\n- New bullet")]
     [InlineData("## [1.3.0] - 2026-09-24\n\n- New bullet\n")]

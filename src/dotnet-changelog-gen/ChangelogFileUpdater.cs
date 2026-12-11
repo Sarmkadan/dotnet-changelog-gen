@@ -8,7 +8,7 @@ namespace DotnetChangelogGen;
 public static class ChangelogFileUpdater
 {
     private const string Title = "# Changelog";
-    private const string ReleaseHeadingPrefix = "## ";
+    private const string UnreleasedVersion = "Unreleased";
     private const string LineSeparator = "\n";
     private const string CarriageReturnLineFeed = "\r\n";
 
@@ -39,16 +39,30 @@ public static class ChangelogFileUpdater
         int end;
         int sameVersion = version is null
             ? -1
-            : Array.FindIndex(lines, line => ReleaseVersion(line) == version);
+            : Array.FindIndex(lines, line => IsSameVersion(ReleaseVersion(line), version));
         if (sameVersion >= 0)
         {
             start = sameVersion;
-            end = FindNextReleaseHeading(lines, start + 1);
+            end = FindNextReleaseLine(lines, start + 1);
+        }
+        else if (IsUnreleased(version))
+        {
+            start = FindNextReleaseLine(lines, 0);
+            end = start;
         }
         else
         {
-            start = FindNextReleaseHeading(lines, 0);
-            end = start;
+            int first = FindNextReleaseLine(lines, 0);
+            if (first < lines.Length && IsUnreleased(ReleaseVersion(lines[first])))
+            {
+                start = FindNextReleaseLine(lines, first + 1);
+                end = start;
+            }
+            else
+            {
+                start = first;
+                end = first;
+            }
         }
 
         var beforeEnd = start;
@@ -119,11 +133,26 @@ public static class ChangelogFileUpdater
         return close < 0 ? null : line[4..close];
     }
 
-    private static int FindNextReleaseHeading(string[] lines, int from)
+    private static bool IsUnreleased(string? version) =>
+        string.Equals(version, UnreleasedVersion, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSameVersion(string? candidate, string version)
+    {
+        if (candidate is null)
+        {
+            return false;
+        }
+
+        return IsUnreleased(version)
+            ? IsUnreleased(candidate)
+            : string.Equals(candidate, version, StringComparison.Ordinal);
+    }
+
+    private static int FindNextReleaseLine(string[] lines, int from)
     {
         for (int i = from; i < lines.Length; i++)
         {
-            if (lines[i].StartsWith(ReleaseHeadingPrefix, StringComparison.Ordinal))
+            if (ReleaseVersion(lines[i]) is not null)
             {
                 return i;
             }
